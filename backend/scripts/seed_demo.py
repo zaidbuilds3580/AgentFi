@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from sqlalchemy.orm import Session
+from config.settings import settings as app_settings
 from backend.database.session import SessionLocal
 from backend.auth.security import hash_password
 from backend.models import (
@@ -34,6 +35,15 @@ from backend.models import (
 DEMO_DATASET_TAG = "demo_seed"
 DEMO_BIZ_NAME = "DEMO - Sample Traders"
 DEMO_OWNER_EMAIL = "demo.owner@sampletraders.com"
+
+
+def demo_as_of_date() -> date:
+    """The fixed demo reference date (DEMO_AS_OF_DATE, default 2026-11-05).
+
+    All seeded dates are offsets from this date, never from the system date, so the seed
+    matches the date the finance engine, agents and action planner use.
+    """
+    return app_settings.get_as_of_date()
 
 
 def seed_demo_data(db: Session) -> None:
@@ -117,7 +127,7 @@ def seed_demo_data(db: Session) -> None:
     db.flush()
 
     # 6. Create Transactions (10)
-    today = date.today()
+    today = demo_as_of_date()  # fixed demo date, not the system date
     tx_data = [
         ("inflow", Decimal("75000.00"), "Invoice #INV-2026-001 settlement", "Customer Payment", "Apex Retailers Ltd", "TXN-101", -20),
         ("inflow", Decimal("120000.00"), "Invoice #INV-2026-002 payment", "Customer Payment", "Nexus Distributors", "TXN-102", -15),
@@ -151,13 +161,16 @@ def seed_demo_data(db: Session) -> None:
     db.add_all(tx_objects)
     db.flush()
 
-    # 7. Create Invoices (5: mix of paid, partially_paid, sent, overdue, draft)
+    # 7. Create Invoices (6: paid, partially_paid, sent and overdue).
+    # INV-2026-005 and INV-2026-006 are fully unpaid and due before the demo date, for customers
+    # with email addresses, so the overdue-reminder flow has invoices to act on.
     inv_data = [
         ("INV-2026-001", c1.id, -25, -5, Decimal("75000.00"), Decimal("75000.00"), "paid", today - timedelta(days=5)),
         ("INV-2026-002", c2.id, -20, -5, Decimal("140000.00"), Decimal("120000.00"), "partially_paid", today - timedelta(days=5)),
         ("INV-2026-003", c3.id, -15, 15, Decimal("65000.00"), Decimal("0.00"), "sent", None),
         ("INV-2026-004", c1.id, -30, -2, Decimal("95000.00"), Decimal("95000.00"), "paid", today - timedelta(days=4)),
         ("INV-2026-005", c2.id, -40, -10, Decimal("88000.00"), Decimal("0.00"), "overdue", None),
+        ("INV-2026-006", c3.id, -45, -15, Decimal("52000.00"), Decimal("0.00"), "overdue", None),
     ]
 
     for i, (inv_no, cust_id, inv_offset, due_offset, total, paid, status, pay_date) in enumerate(inv_data, start=1):
@@ -209,7 +222,8 @@ def seed_demo_data(db: Session) -> None:
 
     db.commit()
     print("Demo dataset seeded successfully!")
-    print(f"Summary: 1 Business, 1 Owner User ({DEMO_OWNER_EMAIL}), 2 Accounts, 3 Customers, 3 Vendors, 10 Transactions, 5 Invoices, 8 Expenses.")
+    print(f"Summary: 1 Business, 1 Owner User ({DEMO_OWNER_EMAIL}), 2 Accounts, 3 Customers, 3 Vendors, 10 Transactions, 6 Invoices, 8 Expenses.")
+    print(f"All dates are relative to the demo date {today.isoformat()}.")
 
 
 if __name__ == "__main__":

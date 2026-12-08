@@ -153,7 +153,7 @@ alembic -c backend/alembic.ini revision --autogenerate -m "describe_changes"
 
 ## 6. Demo Seed Script (Smoke-Testing Only)
 
-To populate an idempotent demo dataset (1 business, 1 owner user, 2 accounts, 3 customers, 3 vendors, 10 transactions, 5 invoices, 8 expenses):
+To populate an idempotent demo dataset (1 business, 1 owner user, 2 accounts, 3 customers, 3 vendors, 10 transactions, 6 invoices, 8 expenses). All dates are relative to the fixed demo date `DEMO_AS_OF_DATE` (default `2026-11-05`), and two fully unpaid invoices are overdue on that date so the reminder flow has something to act on:
 
 ```bash
 # Optional: Set custom password for demo user (default: DemoSecurePassword123!)
