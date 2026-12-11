@@ -6,7 +6,8 @@ Read-only against the database (every query runs in a READ ONLY transaction). Ch
   2. Migrations: alembic_version equals the repository head; every model table exists;
      no schema drift between the models and the live database.
   3. Demo data: the "DEMO - Sample Traders" business from backend/scripts/seed_demo.py exists
-     with its owner user and at least the seeded row counts.
+     with its owner user, at least the seeded row counts, and at least 2 unpaid invoices due
+     before the demo date for customers with an email address (needed by the reminder flow).
   4. API (optional, --api-url): /api/health, /api/health/db and the demo owner login.
 
 Usage:
@@ -20,6 +21,7 @@ Exit codes: 0 = every check passed, 1 = at least one check failed.
 """
 
 import argparse
+from datetime import date
 import os
 from pathlib import Path
 import sys
@@ -34,7 +36,8 @@ from sqlalchemy.engine import make_url
 DEMO_BIZ_NAME = "DEMO - Sample Traders"
 DEMO_OWNER_EMAIL = "demo.owner@sampletraders.com"
 # Minimum rows seed_demo.py creates for the demo business.
-DEMO_MIN_ROWS = {"accounts": 2, "customers": 3, "vendors": 3, "transactions": 10, "invoices": 5, "expenses": 8}
+DEMO_MIN_ROWS = {"accounts": 2, "customers": 3, "vendors": 3, "transactions": 10, "invoices": 6, "expenses": 8}
+DEMO_MIN_REMINDABLE_INVOICES = 2
 
 
 class Report:
@@ -70,7 +73,7 @@ def model_metadata():
     return Base.metadata
 
 
-def check_database(url: str, r: Report) -> None:
+def check_database(url: str, r: Report, as_of: date) -> None:
     parsed = make_url(url)
     connect_args = {"connect_timeout": 10}
     if "sslmode" not in parsed.query:
@@ -90,7 +93,9 @@ def check_database(url: str, r: Report) -> None:
         conn.execute(text("SET TRANSACTION READ ONLY"))
         version = conn.execute(text("SHOW server_version")).scalar()
         r.ok(f"connected (PostgreSQL {version}, database '{conn.execute(text('SELECT current_database()')).scalar()}')")
-        ssl = conn.execute(text("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")).scalar()
+        # Ask the client side: behind a pooler (Supabase Supavisor) pg_stat_ssl describes the
+        # pooler's own link to Postgres, not this connection, and reports no SSL.
+        ssl = bool(conn.connection.driver_connection.pgconn.ssl_in_use)
         if ssl:
             r.ok("connection uses SSL")
         elif parsed.host in ("localhost", "127.0.0.1"):
@@ -164,6 +169,25 @@ def check_database(url: str, r: Report) -> None:
         ).first()
         if latest and latest[0]:
             print(f"  INFO  demo transactions span {latest[0]} to {latest[1]}")
+            if latest[1] > as_of:
+                r.fail(f"demo transactions run past the demo date {as_of}; re-seed with the fixed-date seed_demo.py")
+
+        remindable = conn.execute(
+            text(
+                "SELECT i.invoice_number, i.due_date, i.amount_paid, i.amount_total - i.amount_paid AS outstanding "
+                "FROM invoices i JOIN customers c ON c.id = i.customer_id "
+                "WHERE i.business_id = :b AND i.status NOT IN ('paid', 'void') "
+                "AND i.amount_total - i.amount_paid > 0 AND i.due_date < :d "
+                "AND coalesce(trim(c.email), '') <> '' ORDER BY i.due_date"
+            ),
+            {"b": biz_id, "d": as_of},
+        ).all()
+        fully_unpaid = [row for row in remindable if row.amount_paid == 0]
+        listed = ", ".join(f"{row.invoice_number} (due {row.due_date}, {row.outstanding} outstanding)" for row in remindable)
+        (r.ok if len(fully_unpaid) >= DEMO_MIN_REMINDABLE_INVOICES else r.fail)(
+            f"{len(fully_unpaid)} fully unpaid invoice(s) due before {as_of} with customer emails"
+            f" (need {DEMO_MIN_REMINDABLE_INVOICES}){': ' + listed if listed else ''}"
+        )
 
 
 def check_api(api_url: str, r: Report) -> None:
@@ -200,13 +224,20 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--database-url", default=os.getenv("AGENTFI_VERIFY_DATABASE_URL"))
     parser.add_argument("--api-url", default=os.getenv("AGENTFI_VERIFY_API_URL"))
+    parser.add_argument("--as-of", type=date.fromisoformat, default=None,
+                        help="demo date (default: DEMO_AS_OF_DATE, 2026-11-05)")
     args = parser.parse_args(argv)
     if not args.database_url and not args.api_url:
         parser.error("give --database-url and/or --api-url (or the AGENTFI_VERIFY_* environment variables)")
 
+    if args.as_of is None:
+        from config.settings import settings as app_settings
+
+        args.as_of = app_settings.get_as_of_date()
+
     r = Report()
     if args.database_url:
-        check_database(args.database_url, r)
+        check_database(args.database_url, r, args.as_of)
     if args.api_url:
         check_api(args.api_url, r)
 
