@@ -93,7 +93,9 @@ def check_database(url: str, r: Report, as_of: date) -> None:
         conn.execute(text("SET TRANSACTION READ ONLY"))
         version = conn.execute(text("SHOW server_version")).scalar()
         r.ok(f"connected (PostgreSQL {version}, database '{conn.execute(text('SELECT current_database()')).scalar()}')")
-        ssl = conn.execute(text("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")).scalar()
+        # Ask the client side: behind a pooler (Supabase Supavisor) pg_stat_ssl describes the
+        # pooler's own link to Postgres, not this connection, and reports no SSL.
+        ssl = bool(conn.connection.driver_connection.pgconn.ssl_in_use)
         if ssl:
             r.ok("connection uses SSL")
         elif parsed.host in ("localhost", "127.0.0.1"):
