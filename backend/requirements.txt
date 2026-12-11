@@ -1,3 +1,7 @@
+# Agent runtime (openai, langgraph, langchain-core) lives in the root requirements.txt.
+# Without it the deployed /api/chat silently falls back to keyword routing and plain answers.
+-r ../requirements.txt
+
 # AgentFi Backend Dependencies (Member 2)
 # FastAPI, Supabase PostgreSQL (via psycopg v3), SQLAlchemy 2.0, Alembic, and JWT Auth
 
